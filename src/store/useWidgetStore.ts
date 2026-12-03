@@ -136,6 +136,10 @@ function updateWidgetConfigEntry(
     config: mergedWidget.config,
   } as WidgetConfigEntry;
 
+  if (!widgetConfigs.some((entry) => entry.id === mergedWidget.id)) {
+    return [...widgetConfigs, nextEntry];
+  }
+
   return widgetConfigs.map((entry) => (entry.id === mergedWidget.id ? nextEntry : entry));
 }
 
@@ -600,27 +604,25 @@ export const useWidgetStore = create<WidgetState>()(
         return flushSnapshotSave();
       },
       addWidget: (widget) => {
+        const parsed = WidgetSchema.safeParse(widget);
+        if (!parsed.success) return false;
+        const { layouts, configs } = splitWidgets([parsed.data]);
+
         let accepted = false;
         set((state) => {
           const layoutMode = state.activeLayoutMode;
-          if (!canUseWidgetPlacement(state.widgets, widget, LAYOUT_MODE_COLUMNS[layoutMode])) {
+          if (
+            layoutContainsWidget(state.layoutsByMode, widget.id) ||
+            !canUseWidgetPlacement(state.widgets, parsed.data, LAYOUT_MODE_COLUMNS[layoutMode])
+          ) {
             return state;
           }
 
-          const mergedWidgets = validateWidgets([...state.widgets, widget]);
-          const widgetConfigs = splitWidgets(mergedWidgets).configs;
+          const widgetConfigs = [...state.widgetConfigs, ...configs];
           const previousMobileLayouts = cloneLayouts(state.layoutsByMode.mobile);
           const layoutsByMode = {
             ...state.layoutsByMode,
-            [layoutMode]: [
-              ...state.layoutsByMode[layoutMode],
-              {
-                id: widget.id,
-                type: widget.type,
-                size: widget.size,
-                position: widget.position,
-              },
-            ],
+            [layoutMode]: [...state.layoutsByMode[layoutMode], ...layouts],
           };
           const mobileSessionState =
             layoutMode === 'mobile'
@@ -957,8 +959,14 @@ export const useWidgetStore = create<WidgetState>()(
         return accepted;
       },
       addWidgetWithLayout: (newWidget, positionUpdates) => {
+        const parsed = WidgetSchema.safeParse(newWidget);
+        if (!parsed.success) return false;
+        const { layouts, configs } = splitWidgets([parsed.data]);
+
         let accepted = false;
         set((state) => {
+          if (layoutContainsWidget(state.layoutsByMode, newWidget.id)) return state;
+
           const layoutMode = state.activeLayoutMode;
           const positionMap = new Map(
             positionUpdates.map((update) => [update.id, update.position])
@@ -967,7 +975,7 @@ export const useWidgetStore = create<WidgetState>()(
             const position = positionMap.get(widget.id);
             return position ? { ...widget, position } : widget;
           });
-          nextWidgets.push(newWidget);
+          nextWidgets.push(parsed.data);
 
           if (!areWidgetPlacementsValid(nextWidgets, LAYOUT_MODE_COLUMNS[layoutMode])) {
             return state;
@@ -978,15 +986,9 @@ export const useWidgetStore = create<WidgetState>()(
             const position = positionMap.get(widget.id);
             return position ? { ...widget, position } : widget;
           });
-          nextActiveLayouts.push({
-            id: newWidget.id,
-            type: newWidget.type,
-            size: newWidget.size,
-            position: newWidget.position,
-          });
+          nextActiveLayouts.push(...layouts);
 
-          const mergedWidgets = validateWidgets([...state.widgets, newWidget], []);
-          const widgetConfigs = splitWidgets(mergedWidgets).configs;
+          const widgetConfigs = [...state.widgetConfigs, ...configs];
           const layoutsByMode = {
             ...state.layoutsByMode,
             [layoutMode]: nextActiveLayouts,

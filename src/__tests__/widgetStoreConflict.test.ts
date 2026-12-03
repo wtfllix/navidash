@@ -1,4 +1,4 @@
-import type { WidgetSnapshot } from '@/types';
+import type { Widget, WidgetSnapshot } from '@/types';
 
 const localSnapshot: WidgetSnapshot = {
   schemaVersion: 2,
@@ -48,7 +48,15 @@ const serverSnapshot: WidgetSnapshot = {
   bookmarks: [],
 };
 
-describe('widget snapshot conflict recovery', () => {
+const mobileWidget: Widget = {
+  id: 'new-mobile-widget',
+  type: 'memo',
+  size: { w: 2, h: 1 },
+  position: { x: 0, y: 0 },
+  config: { content: 'mobile content' },
+};
+
+describe('widget snapshot saving and conflict recovery', () => {
   const originalDemoMode = process.env.NEXT_PUBLIC_DEMO_MODE;
   const originalFetch = global.fetch;
 
@@ -66,6 +74,32 @@ describe('widget snapshot conflict recovery', () => {
       process.env.NEXT_PUBLIC_DEMO_MODE = originalDemoMode;
     }
   });
+
+  it.each(['addWidget', 'addWidgetWithLayout'] as const)(
+    '%s on mobile keeps desktop contents in the saved snapshot',
+    async (addMethod) => {
+      const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => ({
+        ok: true,
+        json: async () =>
+          init?.method === 'PUT' ? { revision: localSnapshot.revision + 1 } : localSnapshot,
+      }));
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      const { useWidgetStore } = await import('@/store/useWidgetStore');
+      await useWidgetStore.getState().fetchWidgets();
+      useWidgetStore.getState().setActiveLayoutMode('mobile');
+
+      expect(useWidgetStore.getState()[addMethod](mobileWidget, [])).toBe(true);
+      expect(await useWidgetStore.getState().saveWidgetConfigs()).toBe(true);
+      expect(JSON.parse(fetchMock.mock.calls[1][1]?.body as string)).toMatchObject({
+        layoutsByMode: { desktop: localSnapshot.layoutsByMode.desktop },
+        configs: [...localSnapshot.configs, expect.objectContaining({ id: mobileWidget.id })],
+      });
+
+      useWidgetStore.getState().setActiveLayoutMode('desktop');
+      expect(useWidgetStore.getState().widgets[0]?.config).toEqual(localSnapshot.configs[0].config);
+    }
+  );
 
   it('preserves the latest local data and retries only after the user keeps it', async () => {
     const fetchMock = jest

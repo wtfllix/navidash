@@ -58,6 +58,27 @@ describe('widget store backup restore', () => {
     ]);
   });
 
+  it('can reconfigure a widget whose saved placement has no configuration', async () => {
+    const { useWidgetStore } = await import('@/store/useWidgetStore');
+    const placement = {
+      id: 'memo',
+      type: 'memo',
+      size: { w: 2, h: 1 },
+      position: { x: 0, y: 0 },
+    };
+
+    const store = useWidgetStore.getState();
+    expect(store.replaceWidgetData({ desktop: [placement], mobile: [placement] }, [])).toBe(true);
+    store.setActiveLayoutMode('mobile');
+    expect(store.updateWidget('memo', { config: { content: 'Reentered text' } })).toBe(true);
+    expect(useWidgetStore.getState().widgetConfigs).toEqual([
+      { id: 'memo', type: 'memo', config: { content: 'Reentered text' } },
+    ]);
+
+    store.setActiveLayoutMode('desktop');
+    expect(useWidgetStore.getState().widgets[0].config).toEqual({ content: 'Reentered text' });
+  });
+
   it('rejects resize, move, and add operations that collide', async () => {
     const { useWidgetStore } = await import('@/store/useWidgetStore');
     const widgets = [
